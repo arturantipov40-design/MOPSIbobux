@@ -3009,21 +3009,139 @@ end
     end
 
 
-    if setfpscap then
+    getgenv().FakeFPSEnabled = false
+    getgenv().FakeFPSValue = 9999
+
+    local function setupFakeFPSHooks()
+        if getgenv().FakeFPSHooksInstalled then return end
+        getgenv().FakeFPSHooksInstalled = true
+
+        pcall(function()
+            if hookmetamethod then
+                local oldIndex
+                oldIndex = hookmetamethod(game, "__index", function(self, key)
+                    if getgenv().FakeFPSEnabled and not checkcaller() then
+                        local k = tostring(key)
+                        if k == "FrameRate" or k == "fps" or k == "FPS" then
+                            return getgenv().FakeFPSValue or 9999
+                        end
+                    end
+                    return oldIndex(self, key)
+                end)
+
+                local oldNamecall
+                oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+                    if getgenv().FakeFPSEnabled and not checkcaller() then
+                        local method = getnamecallmethod()
+                        if method == "GetRealPhysicsFPS" or method == "getRealPhysicsFPS" or method == "GetFPS" then
+                            return getgenv().FakeFPSValue or 9999
+                        end
+                    end
+                    return oldNamecall(self, ...)
+                end)
+            end
+        end)
+
+        pcall(function()
+            local RS = game:GetService("RunService")
+            local renderStepped = RS.RenderStepped
+            if hookfunction and renderStepped and renderStepped.Connect then
+                local oldConnect
+                oldConnect = hookfunction(renderStepped.Connect, function(self, fn)
+                    if not checkcaller() and type(fn) == "function" then
+                        local wrapped = function(dt, ...)
+                            if getgenv().FakeFPSEnabled and getgenv().FakeFPSValue then
+                                dt = 1 / (getgenv().FakeFPSValue or 9999)
+                            end
+                            return fn(dt, ...)
+                        end
+                        return oldConnect(self, wrapped)
+                    end
+                    return oldConnect(self, fn)
+                end)
+            end
+        end)
+    end
+
+    local setfps = setfpscap or set_fps_cap or (getgenv and (getgenv().setfpscap or getgenv().set_fps_cap))
+    if setfps then
+        local function applyFpsCap(value)
+            pcall(function()
+                if value == 0 then
+                    if setfpscap then setfpscap(0) end
+                    if set_fps_cap then set_fps_cap(0) end
+                else
+                    if setfpscap then setfpscap(value) end
+                    if set_fps_cap then set_fps_cap(value) end
+                end
+            end)
+        end
+
+        VisualsTab:CreateSection("Управление FPS")
+
         local FPSSlider = VisualsTab:CreateSlider({
-            Name = "FPS",
-            Range = {0, 165},
+            Name = "FPS (0 = Без лимита / 120Hz+)",
+            Range = {0, 240},
             Increment = 1,
             CurrentValue = 60,
             Callback = function(s)
-                setfpscap(s)
+                applyFpsCap(s)
             end
         })
 
-        VisualsTab:CreateInput({Name = "Ввести FPS", PlaceholderText = "Число", RemoveTextAfterFocusLost = true, Callback = function(s)
-            local val = tonumber(s)
-            if val then FPSSlider:Set(val) end
-        end})
+        VisualsTab:CreateInput({
+            Name = "Ввести любой FPS (Без ограничений)",
+            PlaceholderText = "Введите любое число (например: 120, 360, 9999)",
+            RemoveTextAfterFocusLost = true,
+            Callback = function(s)
+                local val = tonumber(s)
+                if val then
+                    applyFpsCap(val)
+                    if val <= 240 and val >= 0 then
+                        FPSSlider:Set(val)
+                    end
+                    SendCheck("FPS", "Установлен FPS: " .. tostring(val))
+                end
+            end
+        })
+
+        VisualsTab:CreateButton({
+            Name = "Разблокировать 120+ FPS (Uncap)",
+            Callback = function()
+                applyFpsCap(0)
+                FPSSlider:Set(0)
+                SendCheck("FPS", "FPS разблокирован (0 / 120Hz+)")
+            end
+        })
+
+        VisualsTab:CreateSection("Фейковый FPS (для плейсов)")
+
+        VisualsTab:CreateToggle({
+            Name = "Включить Фейковый FPS",
+            CurrentValue = false,
+            Callback = function(t)
+                getgenv().FakeFPSEnabled = t
+                setupFakeFPSHooks()
+                if t then
+                    SendCheck("Фейковый FPS", "Включен: " .. tostring(getgenv().FakeFPSValue or 9999) .. " FPS")
+                else
+                    SendCheck("Фейковый FPS", "Выключен")
+                end
+            end
+        })
+
+        VisualsTab:CreateInput({
+            Name = "Значение фейкового FPS",
+            PlaceholderText = "Например: 9999",
+            RemoveTextAfterFocusLost = false,
+            Callback = function(s)
+                local val = tonumber(s)
+                if val then
+                    getgenv().FakeFPSValue = val
+                    SendCheck("Фейковый FPS", "Установлено фейковое значение: " .. tostring(val))
+                end
+            end
+        })
     end
 
 
@@ -4637,6 +4755,59 @@ Misc:CreateButton({Name="Сбросить настройки",Callback=function(
     end
 end})
 
+Misc:CreateButton({Name="Выход", Callback=function()
+    Settings.ESP = false
+    Settings.ESP2 = false
+    Settings.Crosshair = false
+    Settings.WalkFling = false
+    Settings.Orbit = false
+    Settings.RapePlayer = false
+    Settings.ChatSpam = false
+    getgenv().FullBright = false
+    getgenv().LoopFlingAll = false
+    LoopGoTo = false
+    isRecording = false
+    isRunning = false
+
+    for _, p in pairs(game.Players:GetPlayers()) do
+        if p.Character then
+            local hl = p.Character:FindFirstChild("MOPSI_GlobalESP")
+            if hl then hl:Destroy() end
+            local bb = p.Character:FindFirstChild("MOPSI_Billboard")
+            if bb then bb:Destroy() end
+            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                hrp.Size = Vector3.new(2, 2, 1)
+                hrp.Transparency = 1
+            end
+        end
+    end
+
+    if workspace:FindFirstChild("ViewNIG") then workspace.ViewNIG:Destroy() end
+    if workspace:FindFirstChild("MOPSI_ESP") then workspace.MOPSI_ESP:Destroy() end
+    if game.Lighting:FindFirstChild("niggaAnnoy") then game.Lighting.niggaAnnoy:Destroy() end
+    if game.Lighting:FindFirstChild("What") then game.Lighting.What:Destroy() end
+    if game.Lighting:FindFirstChild("What2") then game.Lighting.What2:Destroy() end
+    if game.Lighting:FindFirstChild("What3") then game.Lighting.What3:Destroy() end
+    if game.Lighting:FindFirstChild("What4") then game.Lighting.What4:Destroy() end
+    if game.Lighting:FindFirstChild("What5") then game.Lighting.What5:Destroy() end
+    if game.Lighting:FindFirstChild("What6") then game.Lighting.What6:Destroy() end
+
+    pcall(function()
+        for _, gui in pairs(game:GetService("CoreGui"):GetChildren()) do
+            if gui.Name == "MOPSI_Crosshair" or gui.Name:find("Rayfield") or gui.Name:find("MOPSI") then
+                gui:Destroy()
+            end
+        end
+    end)
+
+    pcall(function()
+        if game.Players.LocalPlayer.Character then
+            game.Players.LocalPlayer.Character:BreakJoints()
+        end
+    end)
+end})
+
 
 Misc:CreateButton({Name="Сохранить текущие анимации (Файл)",Callback=function()
     if game:GetService("Players").LocalPlayer.Character ~= nil and game:GetService("Players").LocalPlayer.Character.Animate ~= nil then
@@ -4871,5 +5042,3 @@ end
 if not getgenv().AlreadyLoaded then
 	getgenv().AlreadyLoaded = true
 end
-
-
