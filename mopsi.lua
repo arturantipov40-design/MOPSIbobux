@@ -107,7 +107,11 @@ getgenv().Settings = {
     FrogPower = 60,
     WalkSpeed = 16,
     JumpPower = 50,
-    WhiteList = {}
+    WhiteList = {},
+    Gyroscope = false,
+    GyroSensitivity = 15,
+    Theme = "Darker",
+    UITransparency = false
 }
 
 if isfile and not isfile("MOPSI-Hub/Animations_Settings.txt") and writefile then
@@ -131,6 +135,10 @@ if readfile and isfile("MOPSI-Hub/Animations_Settings.txt") then
 	if Settings.WalkSpeed == nil then Settings.WalkSpeed = 16 end
 	if Settings.JumpPower == nil then Settings.JumpPower = 50 end
 	if Settings.WhiteList == nil then Settings.WhiteList = {} end
+	if Settings.Gyroscope == nil then Settings.Gyroscope = false end
+	if Settings.GyroSensitivity == nil then Settings.GyroSensitivity = 15 end
+	if Settings.Theme == nil then Settings.Theme = "Darker" end
+	if Settings.UITransparency == nil then Settings.UITransparency = false end
 end
 
 local httprequest = (syn and syn.request) or http and http.request or http_request or (fluxus and fluxus.request) or request
@@ -285,6 +293,37 @@ local function UpdateCrosshair()
     HorizontalLine.BackgroundColor3 = color
     VerticalLine.BackgroundColor3 = color
 end
+
+local currentGyroDelta = Vector3.new()
+local targetGyroDelta = Vector3.new()
+
+pcall(function()
+    game:GetService("UserInputService").GyroscopeEnabled = true
+end)
+
+game:GetService("UserInputService").InputChanged:Connect(function(input, gameProcessed)
+    if input.UserInputType == Enum.UserInputType.Gyroscope then
+        targetGyroDelta = input.Position
+    end
+end)
+
+game:GetService("RunService").RenderStepped:Connect(function(deltaTime)
+    if not Settings.Gyroscope then return end
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+
+    currentGyroDelta = currentGyroDelta:Lerp(targetGyroDelta, 0.2)
+
+    local sens = (Settings.GyroSensitivity or 15) / 10
+    local pitch = currentGyroDelta.X * sens
+    local yaw = currentGyroDelta.Y * sens
+
+    if math.abs(pitch) > 0.001 or math.abs(yaw) > 0.001 then
+        local currentCFrame = camera.CFrame
+        local rotationOverride = CFrame.Angles(0, -yaw * deltaTime, 0) * currentCFrame * CFrame.Angles(-pitch * deltaTime, 0, 0)
+        camera.CFrame = CFrame.new(currentCFrame.Position) * rotationOverride.Rotation
+    end
+end)
 
 task.spawn(function()
     while task.wait(0.5) do
@@ -484,33 +523,80 @@ local function stopRunning()
     end
 end
 
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+local function httpGet(url)
+    local ok, res = pcall(function()
+        return game:HttpGet(url)
+    end)
+    if ok and type(res) == "string" and #res > 1000 then
+        return res
+    end
+    if httprequest then
+        local okReq, resp = pcall(function()
+            return httprequest({ Url = url, Method = "GET" })
+        end)
+        if okReq and type(resp) == "table" and type(resp.Body) == "string" and #resp.Body > 1000 then
+            return resp.Body
+        end
+    end
+    local okAsync, resAsync = pcall(function()
+        return game:HttpGetAsync(url)
+    end)
+    if okAsync and type(resAsync) == "string" and #resAsync > 1000 then
+        return resAsync
+    end
+    return nil
+end
+
+local fluentSource
+for _, url in ipairs({
+    "https://github.com/ActualMasterOogway/Fluent-Renewed/releases/download/v1.0.8/Fluent.luau",
+    "https://github.com/ActualMasterOogway/Fluent-Renewed/releases/latest/download/Fluent.luau"
+}) do
+    fluentSource = httpGet(url)
+    if fluentSource then break end
+end
+
+if not fluentSource then
+    warn("[MOPSI-Hub] Не удалось загрузить библиотеку Fluent-Renewed (проверьте интернет или поддержку HttpGet/request).")
+    return
+end
+
+local fluentChunk, compileErr = loadstring(fluentSource)
+if not fluentChunk then
+    warn("[MOPSI-Hub] Ошибка компиляции Fluent-Renewed: " .. tostring(compileErr))
+    return
+end
+
+local okLoad, Fluent = pcall(fluentChunk)
+if not okLoad or type(Fluent) ~= "table" then
+    warn("[MOPSI-Hub] Ошибка инициализации Fluent-Renewed: " .. tostring(Fluent))
+    return
+end
 
 local function SendError(message, message2)
-    Rayfield:Notify({
+    Fluent:Notify({
         Title = "MOPSI-Hub - Ошибка",
-        Content = message .. "\n"..message2,
+        Content = tostring(message or ""),
+        SubContent = tostring(message2 or ""),
         Duration = 4,
-        Image = 4483345998,
     })
 end
-
 
 local function SendCheck(message, message2)
-    Rayfield:Notify({
+    Fluent:Notify({
         Title = "MOPSI-Hub - Успех",
-        Content = message .. "\n"..message2,
+        Content = tostring(message or ""),
+        SubContent = tostring(message2 or ""),
         Duration = 4,
-        Image = 4483345998,
     })
 end
 
-local function SendCustomCheck(message, message2, time)
-    Rayfield:Notify({
+local function SendCustomCheck(message, message2, duration)
+    Fluent:Notify({
         Title = "MOPSI-Hub - Успех",
-        Content = message .. "\n"..message2,
-        Duration = time,
-        Image = 4483345998,
+        Content = tostring(message or ""),
+        SubContent = tostring(message2 or ""),
+        Duration = duration,
     })
 end
 
@@ -1297,23 +1383,635 @@ end
 
 
 local UIS = game:GetService("UserInputService")
+repeat task.wait() until workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize.X > 10
+local Camera = workspace.CurrentCamera
+local vp = Camera.ViewportSize
+local isMobile = UIS.TouchEnabled or vp.X < 900 or vp.Y < 560
+local winW = isMobile and math.clamp(math.floor(vp.X * 0.88), 340, 640) or 640
+local winH = isMobile and math.clamp(math.floor(vp.Y * 0.84), 260, 440) or 470
+local tabW = isMobile and math.clamp(math.floor(winW * 0.27), 110, 145) or 155
+local boxW = (winW < 520) and 115 or 150
 
-local Window = Rayfield:CreateWindow({
-    Name = "MOPSI-Hub",
-    LoadingTitle = "MOPSI-Hub",
-    LoadingSubtitle = "by @FAUSTssg",
-    ConfigurationSaving = {
-        Enabled = true,
-        FolderName = "MOPSI_Hub",
-        FileName = "Settings"
-    },
-    Discord = {
-        Enabled = false,
-        Invite = "",
-        RememberJoins = true
-    },
-    KeySystem = false
+local initialTheme = (Settings.Theme and table.find(Fluent.Themes, Settings.Theme)) and Settings.Theme or "Darker"
+
+local FluentWindow = Fluent:CreateWindow({
+    Title = "MOPSI-Hub",
+    SubTitle = "by @FAUSTssg",
+    TabWidth = tabW,
+    Size = UDim2.fromOffset(winW, winH),
+    Resize = false,
+    MinSize = Vector2.new(math.min(320, winW), math.min(240, winH)),
+    Acrylic = false,
+    Theme = initialTheme,
+    MinimizeKey = Enum.KeyCode.RightControl,
+    Mobile = {
+        GetIcon = function(IsMinimized)
+            return Fluent.Utilities:GetIcon(IsMinimized and "phosphor-eye" or "phosphor-eye-slash")
+        end,
+        Size = UDim2.fromOffset(44, 44)
+    }
 })
+
+if FluentWindow.Root then
+    FluentWindow.Root.Visible = true
+end
+FluentWindow.Minimized = false
+
+Fluent:ToggleTransparency(Settings.UITransparency == true)
+
+if FluentWindow.HideButton then
+    if isMobile then
+        FluentWindow.HideButton.Visible = true
+    end
+    FluentWindow.HideButton.Position = UDim2.new(1, -60, 0.16, 0)
+    FluentWindow.HideButton.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+    FluentWindow.HideButton.BackgroundTransparency = 0.2
+    local hideCorner = Instance.new("UICorner")
+    hideCorner.CornerRadius = UDim.new(0, 12)
+    hideCorner.Parent = FluentWindow.HideButton
+    local hideStroke = Instance.new("UIStroke")
+    hideStroke.Color = Color3.fromRGB(85, 85, 85)
+    hideStroke.Thickness = 1
+    hideStroke.Parent = FluentWindow.HideButton
+
+    local function syncHideIcon()
+        local icon = Fluent.Utilities:GetIcon(FluentWindow.Minimized and "phosphor-eye" or "phosphor-eye-slash")
+        if icon and FluentWindow.HideButton then
+            FluentWindow.HideButton.Image = icon.Image
+            FluentWindow.HideButton.ImageRectOffset = icon.ImageRectOffset
+            FluentWindow.HideButton.ImageRectSize = icon.ImageRectSize
+        end
+    end
+
+    FluentWindow.PostMinimized:Connect(syncHideIcon)
+    if Fluent.Utilities:GetOS() ~= "Mobile" then
+        FluentWindow.HideButton.MouseButton1Click:Connect(function()
+            task.defer(syncHideIcon)
+        end)
+    end
+end
+
+local TabIcons = {
+    ["Главная"] = "house",
+    ["Троллинг"] = "skull",
+    ["Визуал"] = "eye",
+    ["Движение"] = "zap",
+    ["Анимации"] = "play",
+    ["Свои анимации"] = "sparkles",
+    ["BABFT"] = "hammer",
+    ["Настройки"] = "settings",
+}
+
+local elemCounter = 0
+local function nextElemId(prefix)
+    elemCounter = elemCounter + 1
+    return prefix .. "_" .. tostring(elemCounter)
+end
+
+local function styleElementLayout(instance, rightReserve)
+    if not instance then return end
+    if instance.TitleLabel then
+        instance.TitleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    if instance.LabelHolder and rightReserve then
+        instance.LabelHolder.Size = UDim2.new(1, -rightReserve, 0, 0)
+    end
+end
+
+local closeActiveDropdownPopup
+do
+    local activePopupGui = nil
+    closeActiveDropdownPopup = function()
+        if activePopupGui then
+            activePopupGui:Destroy()
+            activePopupGui = nil
+        end
+    end
+
+    local function getThemeColor(key, fallback)
+        local themes = Fluent.Utilities and Fluent.Utilities.Themes
+        local active = themes and themes[Fluent.Theme]
+        local dark = themes and themes["Dark"]
+        return (active and active[key]) or (dark and dark[key]) or fallback
+    end
+
+    Fluent._OpenMobileDropdown = function(titleText, getOptions, getSelected, onSelect)
+        closeActiveDropdownPopup()
+
+        local guiRoot = Fluent.GUI or (FluentWindow.Root and FluentWindow.Root:FindFirstAncestorOfClass("ScreenGui"))
+        if not guiRoot then return end
+
+        local curCam = workspace.CurrentCamera
+        local curVp = (curCam and curCam.ViewportSize) or Vector2.new(800, 600)
+        local curMobile = UIS.TouchEnabled or curVp.X < 900 or curVp.Y < 560
+        local cardW = math.clamp(math.floor(curVp.X * (curMobile and 0.72 or 0.36)), 250, 420)
+        local cardH = math.clamp(math.floor(curVp.Y * (curMobile and 0.78 or 0.62)), 210, 380)
+
+        local bgCol = getThemeColor("DropdownHolder", Color3.fromRGB(28, 28, 28))
+        local borderCol = getThemeColor("DropdownBorder", Color3.fromRGB(70, 70, 70))
+        local elemCol = getThemeColor("Element", Color3.fromRGB(50, 50, 50))
+        local accentCol = getThemeColor("Accent", Color3.fromRGB(96, 205, 255))
+        local textCol = getThemeColor("Text", Color3.fromRGB(240, 240, 240))
+        local subCol = getThemeColor("SubText", Color3.fromRGB(170, 170, 170))
+        local inputCol = getThemeColor("DialogInput", Color3.fromRGB(40, 40, 40))
+
+        local backdrop = Instance.new("TextButton")
+        backdrop.Name = "MOPSI_DropdownBackdrop"
+        backdrop.Size = UDim2.fromScale(1, 1)
+        backdrop.Position = UDim2.fromScale(0, 0)
+        backdrop.BackgroundColor3 = Color3.new(0, 0, 0)
+        backdrop.BackgroundTransparency = 0.45
+        backdrop.BorderSizePixel = 0
+        backdrop.Text = ""
+        backdrop.AutoButtonColor = false
+        backdrop.ZIndex = 500
+        backdrop.Parent = guiRoot
+        activePopupGui = backdrop
+
+        backdrop.MouseButton1Click:Connect(closeActiveDropdownPopup)
+
+        local card = Instance.new("Frame")
+        card.Size = UDim2.fromOffset(cardW, cardH)
+        card.Position = UDim2.fromScale(0.5, 0.5)
+        card.AnchorPoint = Vector2.new(0.5, 0.5)
+        card.BackgroundColor3 = bgCol
+        card.BorderSizePixel = 0
+        card.Active = true
+        card.ZIndex = 501
+        card.Parent = backdrop
+
+        local cardCorner = Instance.new("UICorner")
+        cardCorner.CornerRadius = UDim.new(0, 10)
+        cardCorner.Parent = card
+
+        local cardStroke = Instance.new("UIStroke")
+        cardStroke.Color = borderCol
+        cardStroke.Thickness = 1
+        cardStroke.Parent = card
+
+        local header = Instance.new("Frame")
+        header.Size = UDim2.new(1, 0, 0, 38)
+        header.BackgroundTransparency = 1
+        header.ZIndex = 502
+        header.Parent = card
+
+        local titleLbl = Instance.new("TextLabel")
+        titleLbl.Size = UDim2.new(1, -48, 1, 0)
+        titleLbl.Position = UDim2.fromOffset(12, 0)
+        titleLbl.BackgroundTransparency = 1
+        titleLbl.Font = Enum.Font.GothamSemibold
+        titleLbl.TextSize = 14
+        titleLbl.TextColor3 = textCol
+        titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+        titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        titleLbl.Text = tostring(titleText or "Выбор")
+        titleLbl.ZIndex = 502
+        titleLbl.Parent = header
+
+        local closeBtn = Instance.new("TextButton")
+        closeBtn.Size = UDim2.fromOffset(36, 34)
+        closeBtn.Position = UDim2.new(1, -4, 0.5, 0)
+        closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+        closeBtn.BackgroundTransparency = 1
+        closeBtn.Font = Enum.Font.GothamBold
+        closeBtn.TextSize = 16
+        closeBtn.TextColor3 = subCol
+        closeBtn.Text = "✕"
+        closeBtn.ZIndex = 503
+        closeBtn.Parent = header
+        closeBtn.MouseButton1Click:Connect(closeActiveDropdownPopup)
+
+        local curOptionsInitial = getOptions() or {}
+        local showSearch = #curOptionsInitial > 8
+
+        local searchFrame = Instance.new("Frame")
+        searchFrame.Size = UDim2.new(1, -20, 0, 32)
+        searchFrame.Position = UDim2.fromOffset(10, 40)
+        searchFrame.BackgroundColor3 = inputCol
+        searchFrame.BorderSizePixel = 0
+        searchFrame.Visible = showSearch
+        searchFrame.ZIndex = 502
+        searchFrame.Parent = card
+
+        local searchCorner = Instance.new("UICorner")
+        searchCorner.CornerRadius = UDim.new(0, 6)
+        searchCorner.Parent = searchFrame
+
+        local searchStroke = Instance.new("UIStroke")
+        searchStroke.Color = borderCol
+        searchStroke.Transparency = 0.4
+        searchStroke.Thickness = 1
+        searchStroke.Parent = searchFrame
+
+        local searchBox = Instance.new("TextBox")
+        searchBox.Size = UDim2.new(1, -16, 1, 0)
+        searchBox.Position = UDim2.fromOffset(8, 0)
+        searchBox.BackgroundTransparency = 1
+        searchBox.Font = Enum.Font.Gotham
+        searchBox.TextSize = 13
+        searchBox.TextColor3 = textCol
+        searchBox.PlaceholderColor3 = subCol
+        searchBox.PlaceholderText = "Поиск (нажмите, если нужно)..."
+        searchBox.Text = ""
+        searchBox.ClearTextOnFocus = false
+        searchBox.TextXAlignment = Enum.TextXAlignment.Left
+        searchBox.ZIndex = 503
+        searchBox.Parent = searchFrame
+
+        local scroll = Instance.new("ScrollingFrame")
+        scroll.Size = UDim2.new(1, -14, 1, showSearch and -86 or -50)
+        scroll.Position = UDim2.fromOffset(8, showSearch and 78 or 42)
+        scroll.BackgroundTransparency = 1
+        scroll.BorderSizePixel = 0
+        scroll.ScrollBarThickness = curMobile and 6 or 4
+        scroll.ScrollBarImageColor3 = subCol
+        scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+        scroll.CanvasSize = UDim2.fromScale(0, 0)
+        scroll.ZIndex = 502
+        scroll.Parent = card
+
+        local layout = Instance.new("UIListLayout")
+        layout.Padding = UDim.new(0, 4)
+        layout.SortOrder = Enum.SortOrder.LayoutOrder
+        layout.Parent = scroll
+
+        layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+            scroll.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 6)
+        end)
+
+        local rowHeight = curMobile and 36 or 30
+        local function rebuildList()
+            if not scroll or not scroll.Parent then return end
+            for _, child in ipairs(scroll:GetChildren()) do
+                if child:IsA("GuiObject") then
+                    child:Destroy()
+                end
+            end
+            local query = string.lower(searchBox.Text or "")
+            local curSelected = getSelected()
+            local opts = getOptions() or {}
+            for _, val in ipairs(opts) do
+                local labelStr = tostring(val)
+                if query == "" or string.find(string.lower(labelStr), query, 1, true) then
+                    local isSel = (curSelected == val)
+                    local itemBtn = Instance.new("TextButton")
+                    itemBtn.Size = UDim2.new(1, -8, 0, rowHeight)
+                    itemBtn.BackgroundColor3 = elemCol
+                    itemBtn.BackgroundTransparency = isSel and 0.45 or 0.78
+                    itemBtn.BorderSizePixel = 0
+                    itemBtn.Text = ""
+                    itemBtn.AutoButtonColor = true
+                    itemBtn.ZIndex = 503
+                    itemBtn.Parent = scroll
+
+                    local itemCorner = Instance.new("UICorner")
+                    itemCorner.CornerRadius = UDim.new(0, 6)
+                    itemCorner.Parent = itemBtn
+
+                    if isSel then
+                        local bar = Instance.new("Frame")
+                        bar.Size = UDim2.new(0, 4, 0.55, 0)
+                        bar.Position = UDim2.new(0, 3, 0.5, 0)
+                        bar.AnchorPoint = Vector2.new(0, 0.5)
+                        bar.BackgroundColor3 = accentCol
+                        bar.BorderSizePixel = 0
+                        bar.ZIndex = 504
+                        bar.Parent = itemBtn
+                        local bc = Instance.new("UICorner")
+                        bc.CornerRadius = UDim.new(0, 2)
+                        bc.Parent = bar
+                    end
+
+                    local lbl = Instance.new("TextLabel")
+                    lbl.Size = UDim2.new(1, -20, 1, 0)
+                    lbl.Position = UDim2.fromOffset(12, 0)
+                    lbl.BackgroundTransparency = 1
+                    lbl.Font = isSel and Enum.Font.GothamSemibold or Enum.Font.Gotham
+                    lbl.TextSize = 13
+                    lbl.TextColor3 = textCol
+                    lbl.TextXAlignment = Enum.TextXAlignment.Left
+                    lbl.TextTruncate = Enum.TextTruncate.AtEnd
+                    lbl.Text = labelStr
+                    lbl.ZIndex = 504
+                    lbl.Parent = itemBtn
+
+                    itemBtn.MouseButton1Click:Connect(function()
+                        closeActiveDropdownPopup()
+                        onSelect(val)
+                    end)
+                end
+            end
+        end
+
+        searchBox:GetPropertyChangedSignal("Text"):Connect(rebuildList)
+        rebuildList()
+        return rebuildList
+    end
+
+    if FluentWindow.OnMinimized then
+        FluentWindow.OnMinimized:Connect(closeActiveDropdownPopup)
+    end
+    if Fluent.OnUnload then
+        Fluent.OnUnload:Connect(closeActiveDropdownPopup)
+    end
+end
+
+local Window = {}
+function Window:CreateTab(tabName)
+    local fluentTab = FluentWindow:CreateTab({
+        Title = tabName,
+        Icon = TabIcons[tabName] or "circle"
+    })
+    local currentContainer = fluentTab
+    local tabWrapper = { _raw = fluentTab }
+
+    function tabWrapper:CreateSection(title)
+        currentContainer = fluentTab:AddSection(title)
+        return currentContainer
+    end
+
+    function tabWrapper:CreateParagraph(cfg)
+        local para = currentContainer:CreateParagraph(nextElemId("para"), {
+            Title = cfg.Title or "",
+            Content = cfg.Content or ""
+        })
+        return {
+            Set = function(_, newCfg)
+                if newCfg.Title and para.Instance and para.Instance.SetTitle then
+                    para.Instance:SetTitle(newCfg.Title)
+                end
+                para:SetValue(newCfg.Content or "")
+            end
+        }
+    end
+
+    function tabWrapper:CreateButton(cfg)
+        local btn = currentContainer:CreateButton({
+            Title = cfg.Name or cfg.Title or "Button",
+            Description = cfg.Description or "",
+            Callback = cfg.Callback or function() end
+        })
+        styleElementLayout(btn, 36)
+        return btn
+    end
+
+    function tabWrapper:CreateToggle(cfg)
+        local ready = false
+        local tgl = currentContainer:CreateToggle(nextElemId("tgl"), {
+            Title = cfg.Name or cfg.Title or "Toggle",
+            Description = cfg.Description or "",
+            Default = cfg.CurrentValue == true,
+            Callback = function(val)
+                if not ready then return end
+                if cfg.Callback then cfg.Callback(val) end
+            end
+        })
+        ready = true
+        styleElementLayout(tgl.Instance, 56)
+        return tgl
+    end
+
+    function tabWrapper:CreateSlider(cfg)
+        local minV = (cfg.Range and cfg.Range[1]) or 0
+        local maxV = (cfg.Range and cfg.Range[2]) or 100
+        local inc = cfg.Increment or 1
+        local defV = math.clamp(tonumber(cfg.CurrentValue) or minV, minV, maxV)
+        local ready = false
+        local suppress = false
+        local sld = currentContainer:CreateSlider(nextElemId("sld"), {
+            Title = cfg.Name or cfg.Title or "Slider",
+            Description = cfg.Description or "",
+            Min = minV,
+            Max = maxV,
+            Rounding = 0,
+            Default = defV,
+            Callback = function(val)
+                if not ready or suppress then return end
+                if inc > 1 then
+                    val = math.clamp(math.round(val / inc) * inc, minV, maxV)
+                end
+                if cfg.Callback then cfg.Callback(val) end
+            end
+        })
+        ready = true
+        if sld.Instance and sld.Instance.Frame then
+            if winW < 520 then
+                local constraint = sld.Instance.Frame:FindFirstChildWhichIsA("UISizeConstraint", true)
+                if constraint then
+                    constraint.MaxSize = Vector2.new(105, math.huge)
+                end
+            end
+
+            local sliderInner, sliderRail
+            for _, child in ipairs(sld.Instance.Frame:GetChildren()) do
+                if child:IsA("Frame") and child:FindFirstChildWhichIsA("TextBox") then
+                    sliderInner = child
+                    break
+                end
+            end
+            if sliderInner then
+                sliderInner.Size = UDim2.new(1, 0, 0, 6)
+                for _, sub in ipairs(sliderInner:GetChildren()) do
+                    if sub:IsA("Frame") and sub:FindFirstChildWhichIsA("ImageLabel") then
+                        sliderRail = sub
+                        break
+                    end
+                end
+                if sliderRail then
+                    local dot = sliderRail:FindFirstChildWhichIsA("ImageLabel")
+                    if dot then
+                        dot.Size = UDim2.fromOffset(18, 18)
+                        dot.Position = UDim2.new(dot.Position.X.Scale, -9, 0.5, 0)
+                    end
+
+                    local touchZone = Instance.new("TextButton")
+                    touchZone.Name = "MobileTouchHitbox"
+                    touchZone.Size = UDim2.new(1, 14, 0, 38)
+                    touchZone.Position = UDim2.new(0.5, 4, 0.5, 0)
+                    touchZone.AnchorPoint = Vector2.new(0.5, 0.5)
+                    touchZone.BackgroundTransparency = 1
+                    touchZone.Text = ""
+                    touchZone.AutoButtonColor = false
+                    touchZone.ZIndex = 20
+                    touchZone.Parent = sliderInner
+
+                    local activeDrag = false
+                    local activeInput = nil
+                    local scrollParent = fluentTab.ScrollFrame
+
+                    local function seekAtX(posX)
+                        local w = sliderRail.AbsoluteSize.X
+                        if w <= 0 then return end
+                        local scale = math.clamp((posX - sliderRail.AbsolutePosition.X) / w, 0, 1)
+                        sld:SetValue(minV + (maxV - minV) * scale)
+                    end
+
+                    touchZone.InputBegan:Connect(function(input)
+                        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+                            activeDrag = true
+                            activeInput = input
+                            if scrollParent then
+                                scrollParent.ScrollingEnabled = false
+                            end
+                            seekAtX(input.Position.X)
+                        end
+                    end)
+
+                    UIS.InputChanged:Connect(function(input)
+                        if activeDrag and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+                            seekAtX(input.Position.X)
+                        end
+                    end)
+
+                    UIS.InputEnded:Connect(function(input)
+                        if activeDrag and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+                            activeDrag = false
+                            activeInput = nil
+                            if scrollParent then
+                                scrollParent.ScrollingEnabled = true
+                            end
+                        end
+                    end)
+                end
+            end
+        end
+        styleElementLayout(sld.Instance, (winW < 520) and 150 or 195)
+        return {
+            Set = function(_, val)
+                local num = tonumber(val)
+                if not num then return end
+                suppress = true
+                sld:SetValue(math.clamp(num, minV, maxV))
+                suppress = false
+            end
+        }
+    end
+
+    function tabWrapper:CreateInput(cfg)
+        local clearOnFocusLost = cfg.RemoveTextAfterFocusLost == true
+        local inp = currentContainer:CreateInput(nextElemId("inp"), {
+            Title = cfg.Name or cfg.Title or "Input",
+            Description = cfg.Description or "",
+            Default = cfg.Default or "",
+            Placeholder = cfg.PlaceholderText or "",
+            Numeric = false,
+            Finished = true,
+            ClearOnFocusLost = clearOnFocusLost,
+            Callback = function(val)
+                if cfg.Callback then cfg.Callback(val) end
+            end
+        })
+        styleElementLayout(inp.Instance, boxW + 24)
+        if inp.Instance and inp.Instance.Frame then
+            local box = inp.Instance.Frame:FindFirstChildWhichIsA("TextBox", true)
+            if box then
+                box.ClearTextOnFocus = false
+                if box.Parent and box.Parent.Parent and box.Parent.Parent:IsA("Frame") then
+                    box.Parent.Parent.Size = UDim2.fromOffset(boxW, 30)
+                end
+                box.FocusLost:Connect(function(enterPressed)
+                    if not enterPressed then
+                        local txt = box.Text
+                        if txt ~= "" then
+                            inp:SetValue(txt)
+                        end
+                        if clearOnFocusLost then
+                            box.Text = ""
+                        end
+                    end
+                end)
+            end
+        end
+        return inp
+    end
+
+    function tabWrapper:CreateDropdown(cfg)
+        local currentOptions = cfg.Options or {}
+        local selectedVal = cfg.Default
+        local activeRebuilder = nil
+
+        local dd = currentContainer:CreateDropdown(nextElemId("dd"), {
+            Title = cfg.Name or cfg.Title or "Dropdown",
+            Description = cfg.Description or "",
+            Values = {},
+            Multi = false,
+            Default = nil,
+            Searchable = false,
+            AllowNull = true,
+            Displayer = function(v)
+                return tostring(v)
+            end,
+            Callback = function() end
+        })
+
+        styleElementLayout(dd.Instance, boxW + 24)
+        local displayLabel = nil
+        if dd.Instance and dd.Instance.Frame then
+            local ddBtn = dd.Instance.Frame:FindFirstChildWhichIsA("TextButton")
+            if ddBtn then
+                ddBtn.Size = UDim2.fromOffset(boxW, 30)
+                ddBtn.Active = false
+                displayLabel = ddBtn:FindFirstChildWhichIsA("TextLabel")
+                if displayLabel and selectedVal ~= nil and selectedVal ~= "" then
+                    displayLabel.Text = tostring(selectedVal)
+                end
+
+                local trigger = Instance.new("TextButton")
+                trigger.Name = "MobileDropdownTrigger"
+                trigger.Size = ddBtn.Size
+                trigger.Position = ddBtn.Position
+                trigger.AnchorPoint = ddBtn.AnchorPoint
+                trigger.BackgroundTransparency = 1
+                trigger.Text = ""
+                trigger.AutoButtonColor = false
+                trigger.ZIndex = 20
+                trigger.Parent = dd.Instance.Frame
+
+                local function openPicker()
+                    activeRebuilder = Fluent._OpenMobileDropdown(
+                        cfg.Name or cfg.Title or "Выбор",
+                        function() return currentOptions end,
+                        function() return selectedVal end,
+                        function(val)
+                            activeRebuilder = nil
+                            selectedVal = val
+                            if displayLabel then
+                                displayLabel.Text = (val ~= nil and val ~= "") and tostring(val) or "--"
+                            end
+                            if val ~= nil and val ~= "" and cfg.Callback then
+                                cfg.Callback({ val })
+                            end
+                        end
+                    )
+                end
+
+                trigger.MouseButton1Click:Connect(openPicker)
+                dd.Instance.Frame.MouseButton1Click:Connect(openPicker)
+            end
+        end
+
+        return {
+            Refresh = function(_, newOptions)
+                currentOptions = newOptions or {}
+                if activeRebuilder then
+                    pcall(activeRebuilder)
+                end
+            end,
+            SetValue = function(_, val)
+                selectedVal = val
+                if displayLabel then
+                    displayLabel.Text = (val ~= nil and val ~= "") and tostring(val) or "--"
+                end
+                if val ~= nil and val ~= "" and cfg.Callback then
+                    cfg.Callback({ val })
+                end
+            end,
+            _raw = dd
+        }
+    end
+
+    return tabWrapper
+end
 
 local Home = Window:CreateTab("Главная")
 
@@ -1332,6 +2030,8 @@ Home:CreateButton({
         end
     end
 })
+
+FluentWindow:SelectTab(1)
 
 
 game:GetService("Players").LocalPlayer.OnTeleport:Connect(function(State)
@@ -1369,7 +2069,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 
 		Trolling:CreateButton({Name = "Телепорт",Callback = function()
 			if not Settings.Player then return end
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Телепортирован к " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -1380,7 +2080,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 
 		Trolling:CreateButton({Name = "Осмотреть",Callback = function()
 			if not Settings.Player then return end
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Осмотр " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -1502,7 +2202,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 			local a = Instance.new("Part",workspace)
 			a.Name = "ViewNIG"
 			game:GetService("Workspace").CurrentCamera.CameraSubject = Settings.Player.Character
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Наблюдение за " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -1510,7 +2210,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 		elseif workspace:FindFirstChild("ViewNIG") then
 			workspace.ViewNIG:Destroy()
 			game:GetService("Workspace").CurrentCamera.CameraSubject = game:GetService("Players").LocalPlayer.Character
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Прекращено наблюдение за " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -3022,9 +3722,48 @@ end
 
         VisualsTab:CreateInput({Name = "Ввести FPS", PlaceholderText = "Число", RemoveTextAfterFocusLost = true, Callback = function(s)
             local val = tonumber(s)
-            if val then FPSSlider:Set(val) end
+            if val then
+                setfpscap(val)
+                FPSSlider:Set(val)
+            end
         end})
     end
+
+    VisualsTab:CreateSection("Гироскоп")
+
+    VisualsTab:CreateToggle({
+        Name = "Включить гироскоп",
+        CurrentValue = Settings.Gyroscope or false,
+        Callback = function(t)
+            Settings.Gyroscope = t
+            UpdateFile()
+        end
+    })
+
+    local GyroSensSlider = VisualsTab:CreateSlider({
+        Name = "Чувствительность гироскопа",
+        Range = {1, 100},
+        Increment = 1,
+        CurrentValue = Settings.GyroSensitivity or 15,
+        Callback = function(s)
+            Settings.GyroSensitivity = s
+            UpdateFile()
+        end
+    })
+
+    VisualsTab:CreateInput({
+        Name = "Ввести чувствительность гироскопа",
+        PlaceholderText = "Число (1-100)",
+        RemoveTextAfterFocusLost = true,
+        Callback = function(s)
+            local val = tonumber(s)
+            if val then
+                Settings.GyroSensitivity = val
+                UpdateFile()
+                GyroSensSlider:Set(val)
+            end
+        end
+    })
 
 
 
@@ -3345,10 +4084,9 @@ end})
 MovementTab:CreateToggle({Name = "Click Teleport",CurrentValue = false,Callback = function(t)
     Settings.ClickTeleport = t
     if Settings.ClickTeleport then
-        Rayfield:Notify({
+        Fluent:Notify({
             Title = "MOPSI-Hub - Успех",
             Content = 'Клик-телепорт включен; Клавиши: CTRL + Клик',
-            Image = 10932910166,
             Duration = 10
         })
     end
@@ -3413,6 +4151,8 @@ end})
 MovementTab:CreateButton({Name = "Reset",Callback = function()
     game.Players.LocalPlayer.Character.Head.Parent = nil
 end})
+
+VisualsTab:CreateSection("Мир и чат")
 
 VisualsTab:CreateToggle({Name = "День/Ночь",CurrentValue = false,Callback = function(t)
 	Settings.Day = t
@@ -4573,6 +5313,34 @@ BABFT:CreateToggle({
 
 local Misc = Window:CreateTab("Настройки")
 
+Misc:CreateSection("Внешний вид")
+
+Misc:CreateDropdown({
+    Name = "Цветовая тема",
+    Options = Fluent.Themes,
+    Default = initialTheme,
+    Callback = function(s_table)
+        local themeName = s_table[1]
+        if themeName and table.find(Fluent.Themes, themeName) then
+            Settings.Theme = themeName
+            Fluent:SetTheme(themeName)
+            UpdateFile()
+        end
+    end
+})
+
+Misc:CreateToggle({
+    Name = "Прозрачность меню",
+    CurrentValue = Settings.UITransparency == true,
+    Callback = function(t)
+        Settings.UITransparency = t
+        Fluent:ToggleTransparency(t)
+        UpdateFile()
+    end
+})
+
+Misc:CreateSection("Белый список и управление")
+
 local WL_Display = Misc:CreateParagraph({Title = "Участники:", Content = table.concat(getgenv().Settings.WhiteList, ", ")})
 
 local selectedWLPlayer = ""
@@ -4871,5 +5639,3 @@ end
 if not getgenv().AlreadyLoaded then
 	getgenv().AlreadyLoaded = true
 end
-
-
