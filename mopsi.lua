@@ -107,7 +107,11 @@ getgenv().Settings = {
     FrogPower = 60,
     WalkSpeed = 16,
     JumpPower = 50,
-    WhiteList = {}
+    WhiteList = {},
+    Gyroscope = false,
+    GyroSensitivity = 15,
+    Theme = "Darker",
+    UITransparency = false
 }
 
 if isfile and not isfile("MOPSI-Hub/Animations_Settings.txt") and writefile then
@@ -131,6 +135,10 @@ if readfile and isfile("MOPSI-Hub/Animations_Settings.txt") then
 	if Settings.WalkSpeed == nil then Settings.WalkSpeed = 16 end
 	if Settings.JumpPower == nil then Settings.JumpPower = 50 end
 	if Settings.WhiteList == nil then Settings.WhiteList = {} end
+	if Settings.Gyroscope == nil then Settings.Gyroscope = false end
+	if Settings.GyroSensitivity == nil then Settings.GyroSensitivity = 15 end
+	if Settings.Theme == nil then Settings.Theme = "Darker" end
+	if Settings.UITransparency == nil then Settings.UITransparency = false end
 end
 
 local httprequest = (syn and syn.request) or http and http.request or http_request or (fluxus and fluxus.request) or request
@@ -285,6 +293,37 @@ local function UpdateCrosshair()
     HorizontalLine.BackgroundColor3 = color
     VerticalLine.BackgroundColor3 = color
 end
+
+local currentGyroDelta = Vector3.new()
+local targetGyroDelta = Vector3.new()
+
+pcall(function()
+    game:GetService("UserInputService").GyroscopeEnabled = true
+end)
+
+game:GetService("UserInputService").InputChanged:Connect(function(input, gameProcessed)
+    if input.UserInputType == Enum.UserInputType.Gyroscope then
+        targetGyroDelta = input.Position
+    end
+end)
+
+game:GetService("RunService").RenderStepped:Connect(function(deltaTime)
+    if not Settings.Gyroscope then return end
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+
+    currentGyroDelta = currentGyroDelta:Lerp(targetGyroDelta, 0.2)
+
+    local sens = (Settings.GyroSensitivity or 15) / 10
+    local pitch = currentGyroDelta.X * sens
+    local yaw = currentGyroDelta.Y * sens
+
+    if math.abs(pitch) > 0.001 or math.abs(yaw) > 0.001 then
+        local currentCFrame = camera.CFrame
+        local rotationOverride = CFrame.Angles(0, -yaw * deltaTime, 0) * currentCFrame * CFrame.Angles(-pitch * deltaTime, 0, 0)
+        camera.CFrame = CFrame.new(currentCFrame.Position) * rotationOverride.Rotation
+    end
+end)
 
 task.spawn(function()
     while task.wait(0.5) do
@@ -484,33 +523,39 @@ local function stopRunning()
     end
 end
 
-local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+local function httpGet(url)
+    if game.HttpGetAsync then
+        return game:HttpGetAsync(url, true)
+    end
+    return game:HttpGet(url, true)
+end
+
+local Fluent = loadstring(httpGet("https://github.com/ActualMasterOogway/Fluent-Renewed/releases/latest/download/Fluent.luau"))()
 
 local function SendError(message, message2)
-    Rayfield:Notify({
+    Fluent:Notify({
         Title = "MOPSI-Hub - Ошибка",
-        Content = message .. "\n"..message2,
+        Content = tostring(message or ""),
+        SubContent = tostring(message2 or ""),
         Duration = 4,
-        Image = 4483345998,
     })
 end
-
 
 local function SendCheck(message, message2)
-    Rayfield:Notify({
+    Fluent:Notify({
         Title = "MOPSI-Hub - Успех",
-        Content = message .. "\n"..message2,
+        Content = tostring(message or ""),
+        SubContent = tostring(message2 or ""),
         Duration = 4,
-        Image = 4483345998,
     })
 end
 
-local function SendCustomCheck(message, message2, time)
-    Rayfield:Notify({
+local function SendCustomCheck(message, message2, duration)
+    Fluent:Notify({
         Title = "MOPSI-Hub - Успех",
-        Content = message .. "\n"..message2,
-        Duration = time,
-        Image = 4483345998,
+        Content = tostring(message or ""),
+        SubContent = tostring(message2 or ""),
+        Duration = duration,
     })
 end
 
@@ -1297,23 +1342,267 @@ end
 
 
 local UIS = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+local vp = (Camera and Camera.ViewportSize) or Vector2.new(800, 600)
+local isMobile = UIS.TouchEnabled or vp.X < 900 or vp.Y < 560
+local winW = isMobile and math.clamp(math.floor(vp.X * 0.88), 340, 640) or 640
+local winH = isMobile and math.clamp(math.floor(vp.Y * 0.84), 260, 440) or 470
+local tabW = isMobile and math.clamp(math.floor(winW * 0.27), 110, 145) or 155
+local boxW = (winW < 520) and 115 or 150
 
-local Window = Rayfield:CreateWindow({
-    Name = "MOPSI-Hub",
-    LoadingTitle = "MOPSI-Hub",
-    LoadingSubtitle = "by @FAUSTssg",
-    ConfigurationSaving = {
-        Enabled = true,
-        FolderName = "MOPSI_Hub",
-        FileName = "Settings"
-    },
-    Discord = {
-        Enabled = false,
-        Invite = "",
-        RememberJoins = true
-    },
-    KeySystem = false
+local initialTheme = (Settings.Theme and table.find(Fluent.Themes, Settings.Theme)) and Settings.Theme or "Darker"
+
+local FluentWindow = Fluent:CreateWindow({
+    Title = "MOPSI-Hub",
+    SubTitle = "by @FAUSTssg",
+    TabWidth = tabW,
+    Size = UDim2.fromOffset(winW, winH),
+    Resize = false,
+    MinSize = Vector2.new(math.min(320, winW), math.min(240, winH)),
+    Acrylic = false,
+    Theme = initialTheme,
+    MinimizeKey = Enum.KeyCode.RightControl,
+    Mobile = {
+        GetIcon = function(IsMinimized)
+            return Fluent.Utilities:GetIcon(IsMinimized and "phosphor-eye" or "phosphor-eye-slash")
+        end,
+        Size = UDim2.fromOffset(44, 44)
+    }
 })
+
+Fluent:ToggleTransparency(Settings.UITransparency == true)
+
+if FluentWindow.HideButton then
+    if isMobile then
+        FluentWindow.HideButton.Visible = true
+    end
+    FluentWindow.HideButton.Position = UDim2.new(1, -60, 0.16, 0)
+    FluentWindow.HideButton.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+    FluentWindow.HideButton.BackgroundTransparency = 0.2
+    local hideCorner = Instance.new("UICorner")
+    hideCorner.CornerRadius = UDim.new(0, 12)
+    hideCorner.Parent = FluentWindow.HideButton
+    local hideStroke = Instance.new("UIStroke")
+    hideStroke.Color = Color3.fromRGB(85, 85, 85)
+    hideStroke.Thickness = 1
+    hideStroke.Parent = FluentWindow.HideButton
+
+    local function syncHideIcon()
+        local icon = Fluent.Utilities:GetIcon(FluentWindow.Minimized and "phosphor-eye" or "phosphor-eye-slash")
+        if icon and FluentWindow.HideButton then
+            FluentWindow.HideButton.Image = icon.Image
+            FluentWindow.HideButton.ImageRectOffset = icon.ImageRectOffset
+            FluentWindow.HideButton.ImageRectSize = icon.ImageRectSize
+        end
+    end
+
+    FluentWindow.PostMinimized:Connect(syncHideIcon)
+    if Fluent.Utilities:GetOS() ~= "Mobile" then
+        FluentWindow.HideButton.MouseButton1Click:Connect(function()
+            task.defer(syncHideIcon)
+        end)
+    end
+end
+
+local TabIcons = {
+    ["Главная"] = "house",
+    ["Троллинг"] = "skull",
+    ["Визуал"] = "eye",
+    ["Движение"] = "zap",
+    ["Анимации"] = "play",
+    ["Свои анимации"] = "sparkles",
+    ["BABFT"] = "hammer",
+    ["Настройки"] = "settings",
+}
+
+local elemCounter = 0
+local function nextElemId(prefix)
+    elemCounter = elemCounter + 1
+    return prefix .. "_" .. tostring(elemCounter)
+end
+
+local function styleElementLayout(instance, rightReserve)
+    if not instance then return end
+    if instance.TitleLabel then
+        instance.TitleLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    end
+    if instance.LabelHolder and rightReserve then
+        instance.LabelHolder.Size = UDim2.new(1, -rightReserve, 0, 0)
+    end
+end
+
+local Window = {}
+function Window:CreateTab(tabName)
+    local fluentTab = FluentWindow:CreateTab({
+        Title = tabName,
+        Icon = TabIcons[tabName] or "circle"
+    })
+    local currentContainer = fluentTab
+    local tabWrapper = { _raw = fluentTab }
+
+    function tabWrapper:CreateSection(title)
+        currentContainer = fluentTab:AddSection(title)
+        return currentContainer
+    end
+
+    function tabWrapper:CreateParagraph(cfg)
+        local para = currentContainer:CreateParagraph(nextElemId("para"), {
+            Title = cfg.Title or "",
+            Content = cfg.Content or ""
+        })
+        return {
+            Set = function(_, newCfg)
+                if newCfg.Title and para.Instance and para.Instance.SetTitle then
+                    para.Instance:SetTitle(newCfg.Title)
+                end
+                para:SetValue(newCfg.Content or "")
+            end
+        }
+    end
+
+    function tabWrapper:CreateButton(cfg)
+        local btn = currentContainer:CreateButton({
+            Title = cfg.Name or cfg.Title or "Button",
+            Description = cfg.Description or "",
+            Callback = cfg.Callback or function() end
+        })
+        styleElementLayout(btn, 36)
+        return btn
+    end
+
+    function tabWrapper:CreateToggle(cfg)
+        local ready = false
+        local tgl = currentContainer:CreateToggle(nextElemId("tgl"), {
+            Title = cfg.Name or cfg.Title or "Toggle",
+            Description = cfg.Description or "",
+            Default = cfg.CurrentValue == true,
+            Callback = function(val)
+                if not ready then return end
+                if cfg.Callback then cfg.Callback(val) end
+            end
+        })
+        ready = true
+        styleElementLayout(tgl.Instance, 56)
+        return tgl
+    end
+
+    function tabWrapper:CreateSlider(cfg)
+        local minV = (cfg.Range and cfg.Range[1]) or 0
+        local maxV = (cfg.Range and cfg.Range[2]) or 100
+        local inc = cfg.Increment or 1
+        local defV = math.clamp(tonumber(cfg.CurrentValue) or minV, minV, maxV)
+        local ready = false
+        local suppress = false
+        local sld = currentContainer:CreateSlider(nextElemId("sld"), {
+            Title = cfg.Name or cfg.Title or "Slider",
+            Description = cfg.Description or "",
+            Min = minV,
+            Max = maxV,
+            Rounding = 0,
+            Default = defV,
+            Callback = function(val)
+                if not ready or suppress then return end
+                if inc > 1 then
+                    val = math.clamp(math.round(val / inc) * inc, minV, maxV)
+                end
+                if cfg.Callback then cfg.Callback(val) end
+            end
+        })
+        ready = true
+        if sld.Instance and sld.Instance.Frame and winW < 520 then
+            local constraint = sld.Instance.Frame:FindFirstChildWhichIsA("UISizeConstraint", true)
+            if constraint then
+                constraint.MaxSize = Vector2.new(105, math.huge)
+            end
+        end
+        styleElementLayout(sld.Instance, (winW < 520) and 150 or 195)
+        return {
+            Set = function(_, val)
+                local num = tonumber(val)
+                if not num then return end
+                suppress = true
+                sld:SetValue(math.clamp(num, minV, maxV))
+                suppress = false
+            end
+        }
+    end
+
+    function tabWrapper:CreateInput(cfg)
+        local clearOnFocusLost = cfg.RemoveTextAfterFocusLost == true
+        local inp = currentContainer:CreateInput(nextElemId("inp"), {
+            Title = cfg.Name or cfg.Title or "Input",
+            Description = cfg.Description or "",
+            Default = cfg.Default or "",
+            Placeholder = cfg.PlaceholderText or "",
+            Numeric = false,
+            Finished = true,
+            ClearOnFocusLost = clearOnFocusLost,
+            Callback = function(val)
+                if cfg.Callback then cfg.Callback(val) end
+            end
+        })
+        styleElementLayout(inp.Instance, boxW + 24)
+        if inp.Instance and inp.Instance.Frame then
+            local box = inp.Instance.Frame:FindFirstChildWhichIsA("TextBox", true)
+            if box then
+                box.ClearTextOnFocus = false
+                if box.Parent and box.Parent.Parent and box.Parent.Parent:IsA("Frame") then
+                    box.Parent.Parent.Size = UDim2.fromOffset(boxW, 30)
+                end
+                box.FocusLost:Connect(function(enterPressed)
+                    if not enterPressed then
+                        local txt = box.Text
+                        if txt ~= "" then
+                            inp:SetValue(txt)
+                        end
+                        if clearOnFocusLost then
+                            box.Text = ""
+                        end
+                    end
+                end)
+            end
+        end
+        return inp
+    end
+
+    function tabWrapper:CreateDropdown(cfg)
+        local dd = currentContainer:CreateDropdown(nextElemId("dd"), {
+            Title = cfg.Name or cfg.Title or "Dropdown",
+            Description = cfg.Description or "",
+            Values = cfg.Options or {},
+            Multi = false,
+            Default = cfg.Default,
+            Searchable = true,
+            SearchPlaceholder = "Поиск...",
+            AllowNull = true,
+            Displayer = function(v)
+                return tostring(v)
+            end,
+            Callback = function(val)
+                if val == nil or val == "" then return end
+                if cfg.Callback then cfg.Callback({ val }) end
+            end
+        })
+        styleElementLayout(dd.Instance, boxW + 24)
+        if dd.Instance and dd.Instance.Frame then
+            local ddBtn = dd.Instance.Frame:FindFirstChildWhichIsA("TextButton")
+            if ddBtn then
+                ddBtn.Size = UDim2.fromOffset(boxW, 30)
+            end
+        end
+        return {
+            Refresh = function(_, newOptions)
+                dd:SetValues(newOptions or {})
+            end,
+            SetValue = function(_, val)
+                dd:SetValue(val)
+            end,
+            _raw = dd
+        }
+    end
+
+    return tabWrapper
+end
 
 local Home = Window:CreateTab("Главная")
 
@@ -1369,7 +1658,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 
 		Trolling:CreateButton({Name = "Телепорт",Callback = function()
 			if not Settings.Player then return end
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Телепортирован к " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -1380,7 +1669,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 
 		Trolling:CreateButton({Name = "Осмотреть",Callback = function()
 			if not Settings.Player then return end
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Осмотр " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -1502,7 +1791,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 			local a = Instance.new("Part",workspace)
 			a.Name = "ViewNIG"
 			game:GetService("Workspace").CurrentCamera.CameraSubject = Settings.Player.Character
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Наблюдение за " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -1510,7 +1799,7 @@ if game:GetService("Players").LocalPlayer.Character and game:GetService("Players
 		elseif workspace:FindFirstChild("ViewNIG") then
 			workspace.ViewNIG:Destroy()
 			game:GetService("Workspace").CurrentCamera.CameraSubject = game:GetService("Players").LocalPlayer.Character
-			Rayfield:Notify({
+			Fluent:Notify({
 				Title = "MOPSI-Hub - Успех",
 				Content = "Прекращено наблюдение за " .. Settings.Player.DisplayName .. " @" .. Settings.Player.Name,
 				Duration = 3
@@ -3022,9 +3311,48 @@ end
 
         VisualsTab:CreateInput({Name = "Ввести FPS", PlaceholderText = "Число", RemoveTextAfterFocusLost = true, Callback = function(s)
             local val = tonumber(s)
-            if val then FPSSlider:Set(val) end
+            if val then
+                setfpscap(val)
+                FPSSlider:Set(val)
+            end
         end})
     end
+
+    VisualsTab:CreateSection("Гироскоп")
+
+    VisualsTab:CreateToggle({
+        Name = "Включить гироскоп",
+        CurrentValue = Settings.Gyroscope or false,
+        Callback = function(t)
+            Settings.Gyroscope = t
+            UpdateFile()
+        end
+    })
+
+    local GyroSensSlider = VisualsTab:CreateSlider({
+        Name = "Чувствительность гироскопа",
+        Range = {1, 100},
+        Increment = 1,
+        CurrentValue = Settings.GyroSensitivity or 15,
+        Callback = function(s)
+            Settings.GyroSensitivity = s
+            UpdateFile()
+        end
+    })
+
+    VisualsTab:CreateInput({
+        Name = "Ввести чувствительность гироскопа",
+        PlaceholderText = "Число (1-100)",
+        RemoveTextAfterFocusLost = true,
+        Callback = function(s)
+            local val = tonumber(s)
+            if val then
+                Settings.GyroSensitivity = val
+                UpdateFile()
+                GyroSensSlider:Set(val)
+            end
+        end
+    })
 
 
 
@@ -3345,10 +3673,9 @@ end})
 MovementTab:CreateToggle({Name = "Click Teleport",CurrentValue = false,Callback = function(t)
     Settings.ClickTeleport = t
     if Settings.ClickTeleport then
-        Rayfield:Notify({
+        Fluent:Notify({
             Title = "MOPSI-Hub - Успех",
             Content = 'Клик-телепорт включен; Клавиши: CTRL + Клик',
-            Image = 10932910166,
             Duration = 10
         })
     end
@@ -3413,6 +3740,8 @@ end})
 MovementTab:CreateButton({Name = "Reset",Callback = function()
     game.Players.LocalPlayer.Character.Head.Parent = nil
 end})
+
+VisualsTab:CreateSection("Мир и чат")
 
 VisualsTab:CreateToggle({Name = "День/Ночь",CurrentValue = false,Callback = function(t)
 	Settings.Day = t
@@ -4573,6 +4902,34 @@ BABFT:CreateToggle({
 
 local Misc = Window:CreateTab("Настройки")
 
+Misc:CreateSection("Внешний вид")
+
+Misc:CreateDropdown({
+    Name = "Цветовая тема",
+    Options = Fluent.Themes,
+    Default = initialTheme,
+    Callback = function(s_table)
+        local themeName = s_table[1]
+        if themeName and table.find(Fluent.Themes, themeName) then
+            Settings.Theme = themeName
+            Fluent:SetTheme(themeName)
+            UpdateFile()
+        end
+    end
+})
+
+Misc:CreateToggle({
+    Name = "Прозрачность меню",
+    CurrentValue = Settings.UITransparency == true,
+    Callback = function(t)
+        Settings.UITransparency = t
+        Fluent:ToggleTransparency(t)
+        UpdateFile()
+    end
+})
+
+Misc:CreateSection("Белый список и управление")
+
 local WL_Display = Misc:CreateParagraph({Title = "Участники:", Content = table.concat(getgenv().Settings.WhiteList, ", ")})
 
 local selectedWLPlayer = ""
@@ -4724,6 +5081,8 @@ Misc:CreateButton({
     end
 })
 
+FluentWindow:SelectTab(1)
+
 
 
 
@@ -4871,5 +5230,3 @@ end
 if not getgenv().AlreadyLoaded then
 	getgenv().AlreadyLoaded = true
 end
-
-
